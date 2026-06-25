@@ -1,0 +1,8 @@
+# IDE files
+.idea/
+.vscode/
+*.iml
+.DS_Store
+
+# Large downloaded third-party archives and folders
+/thirdparty/

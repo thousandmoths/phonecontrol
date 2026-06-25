@@ -1,0 +1,593 @@
+import { LineEdit, ScrollView } from "std-widgets.slint";
+
+export struct DeviceInfo {
+    id: string,
+    name: string,
+    status: string,
+}
+
+export struct NotificationItem {
+    package_name: string,
+    title: string,
+    text: string,
+    time: string,
+}
+
+// Custom Breeze Styled Button
+component BreezeButton inherits Rectangle {
+    in-out property <string> text;
+    in-out property <bool> enabled: true;
+    in-out property <bool> primary: false;
+    callback clicked;
+
+    background: !enabled ? #202224 : (primary ? (ta.has-hover ? #2980b9 : #3daee9) : (ta.has-hover ? #35393f : #2a2e32));
+    border-color: !enabled ? #2a2c2e : (primary ? #3daee9 : #4d5053);
+    border-width: 1px;
+    border-radius: 4px;
+    height: 34px;
+    
+    ta := TouchArea {
+        enabled: enabled;
+        clicked => { root.clicked(); }
+    }
+    
+    Text {
+        text: root.text;
+        color: !enabled ? #5d6062 : #eff0f1;
+        font-weight: primary ? 600 : 400;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+// Custom Sidebar Tab
+component SidebarTab inherits Rectangle {
+    in-out property <string> text;
+    in-out property <bool> active;
+    callback clicked;
+
+    height: 44px;
+    background: active ? #2a2e32 : (ta.has-hover ? #1d2022 : #00000000);
+    border-radius: 4px;
+
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        spacing: 12px;
+        alignment: start;
+        
+        // Vertical indicator line matching KDE style
+        Rectangle {
+            width: 3px;
+            height: 20px;
+            background: active ? #3daee9 : #00000000;
+            border-radius: 1.5px;
+        }
+        
+        Text {
+            text: root.text;
+            color: active ? #eff0f1 : #a1a2a3;
+            font-weight: active ? 600 : 400;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "PhoneControl - KDE Plasma Companion";
+    min-width: 850px;
+    min-height: 600px;
+    preferred-width: 1000px;
+    preferred-height: 700px;
+    background: #1b1e20;
+    default-font-size: 14px;
+    
+    // Callbacks to Rust
+    callback refresh-devices();
+    callback start-control(string);
+    callback connect-wireless(string, string);
+    callback install-companion(string);
+    callback send-adb-command(string, string);
+    callback push-file(string, string, string);
+
+    // Properties modified by Rust
+    in-out property <[DeviceInfo]> devices: [];
+    in-out property <[NotificationItem]> notifications: [];
+    in-out property <bool> is-companion-connected: false;
+    in-out property <string> companion-device-name: "";
+    in-out property <string> status-message: "Ready";
+    in-out property <bool> is-status-error: false;
+
+    // Local UI state
+    in-out property <int> active-tab: 0;
+    in-out property <string> wireless-ip: "192.168.1.100";
+    in-out property <string> wireless-port: "5555";
+    in-out property <string> local-file-path: "";
+    in-out property <string> remote-dest-dir: "/sdcard/Download/";
+
+    HorizontalLayout {
+        // Sidebar Panel
+        Rectangle {
+            width: 220px;
+            background: #232629;
+            
+            VerticalLayout {
+                padding: 16px;
+                spacing: 16px;
+                
+                // Brand Header
+                VerticalLayout {
+                    spacing: 4px;
+                    alignment: center;
+                    height: 50px;
+                    
+                    Text {
+                        text: "📱 PhoneControl";
+                        font-size: 18px;
+                        font-weight: 700;
+                        color: #eff0f1;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: "KDE Plasma Edition";
+                        font-size: 11px;
+                        color: #7f8c8d;
+                        horizontal-alignment: center;
+                    }
+                }
+                
+                // Divider
+                Rectangle {
+                    height: 1px;
+                    background: #31363b;
+                }
+                
+                // Navigation Tabs
+                VerticalLayout {
+                    spacing: 4px;
+                    
+                    SidebarTab {
+                        text: "📱 Devices & selector";
+                        active: active-tab == 0;
+                        clicked => { active-tab = 0; }
+                    }
+                    
+                    SidebarTab {
+                        text: "🔔 Mirror Notifications";
+                        active: active-tab == 1;
+                        clicked => { active-tab = 1; }
+                    }
+                    
+                    SidebarTab {
+                        text: "📂 Remote & Transfer";
+                        active: active-tab == 2;
+                        clicked => { active-tab = 2; }
+                    }
+                }
+                
+                // Spacer
+                Rectangle {}
+                
+                // Status Box
+                Rectangle {
+                    height: 80px;
+                    background: #1d2022;
+                    border-radius: 6px;
+                    border-color: is-status-error ? #e74c3c : #2ecc71;
+                    border-width: 1px;
+                    
+                    VerticalLayout {
+                        padding: 8px;
+                        spacing: 4px;
+                        alignment: center;
+                        
+                        Text {
+                            text: "SYSTEM STATUS";
+                            font-size: 10px;
+                            font-weight: 700;
+                            color: #7f8c8d;
+                            horizontal-alignment: center;
+                        }
+                        
+                        Text {
+                            text: status-message;
+                            color: #eff0f1;
+                            font-size: 11px;
+                            wrap: word-wrap;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            width: 170px;
+                        }
+                    }
+                }
+            }
+        }
+        
+        // Main Content Area (Right panel)
+        Rectangle {
+            background: #1b1e20;
+            
+            // View 0: Devices Panel
+            if active-tab == 0 : VerticalLayout {
+                padding: 24px;
+                spacing: 20px;
+                
+                HorizontalLayout {
+                    alignment: space-between;
+                    
+                    VerticalLayout {
+                        spacing: 4px;
+                        Text {
+                            text: "Android Device Manager";
+                            font-size: 22px;
+                            font-weight: 700;
+                            color: #eff0f1;
+                        }
+                        Text {
+                            text: "Scan, pair, and launch low-latency screen control";
+                            font-size: 13px;
+                            color: #7f8c8d;
+                        }
+                    }
+                    
+                    BreezeButton {
+                        text: "🔄 Scan for Devices";
+                        primary: true;
+                        clicked => { refresh-devices(); }
+                        width: 160px;
+                    }
+                }
+                
+                // Resizable Device Scroll Area
+                Rectangle {
+                    background: #232629;
+                    border-radius: 8px;
+                    border-color: #31363b;
+                    border-width: 1px;
+                    vertical-stretch: 1; // Stretch to fill all leftover vertical space!
+                    
+                    ScrollView {
+                        VerticalLayout {
+                            padding: 16px;
+                            spacing: 10px;
+                            alignment: start;
+                            
+                            if devices.length == 0 : Text {
+                                text: "No connected devices found. Connect via USB or pair wirelessly below.";
+                                color: #7f8c8d;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                                height: 200px;
+                                wrap: word-wrap;
+                            }
+                            
+                            for dev in devices : Rectangle {
+                                height: 64px;
+                                background: #2a2e32;
+                                border-radius: 6px;
+                                border-color: #3a3d41;
+                                border-width: 1px;
+                                
+                                HorizontalLayout {
+                                    padding-left: 16px;
+                                    padding-right: 16px;
+                                    
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Text {
+                                            text: dev.name;
+                                            color: #eff0f1;
+                                            font-weight: 600;
+                                            font-size: 15px;
+                                        }
+                                        Text {
+                                            text: "Serial: " + dev.id + " • Status: " + dev.status;
+                                            color: #a1a2a3;
+                                            font-size: 11px;
+                                        }
+                                    }
+                                    
+                                    Rectangle {} // Spacer
+                                    
+                                    HorizontalLayout {
+                                        spacing: 12px;
+                                        alignment: center;
+                                        
+                                        BreezeButton {
+                                            text: "📺 Mirror Screen";
+                                            primary: true;
+                                            clicked => { start-control(dev.id); }
+                                            width: 130px;
+                                        }
+                                        
+                                        BreezeButton {
+                                            text: "📦 Install Companion";
+                                            clicked => { install-companion(dev.id); }
+                                            width: 140px;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                
+                // Wireless Connect Panel
+                Rectangle {
+                    background: #232629;
+                    border-radius: 8px;
+                    border-color: #31363b;
+                    border-width: 1px;
+                    height: 150px;
+                    
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 12px;
+                        
+                        Text {
+                            text: "Wireless Device Pairing (ADB over TCP/IP)";
+                            font-size: 15px;
+                            font-weight: 600;
+                            color: #eff0f1;
+                        }
+                        
+                        HorizontalLayout {
+                            spacing: 16px;
+                            alignment: start;
+                            
+                            VerticalLayout {
+                                spacing: 4px;
+                                Text { text: "IP Address:"; color: #a1a2a3; font-size: 12px; }
+                                LineEdit {
+                                    text: wireless-ip;
+                                    edited(val) => { wireless-ip = val; }
+                                    width: 220px;
+                                }
+                            }
+                            
+                            VerticalLayout {
+                                spacing: 4px;
+                                Text { text: "Port:"; color: #a1a2a3; font-size: 12px; }
+                                LineEdit {
+                                    text: wireless-port;
+                                    edited(val) => { wireless-port = val; }
+                                    width: 100px;
+                                }
+                            }
+                            
+                            VerticalLayout {
+                                alignment: end;
+                                BreezeButton {
+                                    text: "🔌 Connect Device";
+                                    clicked => { connect-wireless(wireless-ip, wireless-port); }
+                                    width: 150px;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            
+            // View 1: Companion Notifications Panel
+            if active-tab == 1 : VerticalLayout {
+                padding: 24px;
+                spacing: 20px;
+                
+                // Header
+                HorizontalLayout {
+                    alignment: space-between;
+                    
+                    VerticalLayout {
+                        spacing: 4px;
+                        Text {
+                            text: "Android Companion Hub";
+                            font-size: 22px;
+                            font-weight: 700;
+                            color: #eff0f1;
+                        }
+                        Text {
+                            text: is-companion-connected ? ("Active Connection: " + companion-device-name) : "Waiting for companion connection on port 8888...";
+                            color: is-companion-connected ? #2ecc71 : #e74c3c;
+                            font-size: 13px;
+                            font-weight: 600;
+                        }
+                    }
+                    
+                    // Quick media keys when connected
+                    if is-companion-connected : HorizontalLayout {
+                        spacing: 8px;
+                        alignment: center;
+                        BreezeButton { text: "⏮️ Prev"; clicked => { send-adb-command("", "KEYEVENT_MEDIA_PREVIOUS"); } width: 70px; }
+                        BreezeButton { text: "⏯️ Play"; clicked => { send-adb-command("", "KEYEVENT_MEDIA_PLAY_PAUSE"); } width: 80px; }
+                        BreezeButton { text: "⏭️ Next"; clicked => { send-adb-command("", "KEYEVENT_MEDIA_NEXT"); } width: 70px; }
+                        BreezeButton { text: "🔇 Mute"; clicked => { send-adb-command("", "KEYEVENT_VOLUME_MUTE"); } width: 70px; }
+                    }
+                }
+                
+                // Notifications List Box
+                Rectangle {
+                    background: #232629;
+                    border-radius: 8px;
+                    border-color: #31363b;
+                    border-width: 1px;
+                    vertical-stretch: 1; // Stretch to fill all leftover space!
+                    
+                    ScrollView {
+                        VerticalLayout {
+                            padding: 16px;
+                            spacing: 12px;
+                            alignment: start;
+                            
+                            if notifications.length == 0 : Text {
+                                text: "No notification streams captured yet. Start the service on your phone.";
+                                color: #7f8c8d;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                                height: 200px;
+                                wrap: word-wrap;
+                            }
+                            
+                            for notif in notifications : Rectangle {
+                                height: 80px;
+                                background: #2a2e32;
+                                border-radius: 6px;
+                                border-color: #3a3d41;
+                                border-width: 1px;
+                                
+                                VerticalLayout {
+                                    padding: 12px;
+                                    spacing: 6px;
+                                    
+                                    HorizontalLayout {
+                                        alignment: space-between;
+                                        Text {
+                                            text: notif.title;
+                                            color: #eff0f1;
+                                            font-weight: 700;
+                                            font-size: 14px;
+                                        }
+                                        Text {
+                                            text: notif.package_name + " • " + notif.time;
+                                            color: #7f8c8d;
+                                            font-size: 11px;
+                                        }
+                                    }
+                                    
+                                    Text {
+                                        text: notif.text;
+                                        color: #eff0f1;
+                                        font-size: 13px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            
+            // View 2: File Transfer & Remote Panel
+            if active-tab == 2 : VerticalLayout {
+                padding: 24px;
+                spacing: 20px;
+                
+                VerticalLayout {
+                    spacing: 4px;
+                    Text {
+                        text: "Remote Actions & Transfer Manager";
+                        font-size: 22px;
+                        font-weight: 700;
+                        color: #eff0f1;
+                    }
+                    Text {
+                        text: "Push directory files and control system power and audio";
+                        font-size: 13px;
+                        color: #7f8c8d;
+                    }
+                }
+                
+                // File Transfer Form
+                Rectangle {
+                    background: #232629;
+                    border-radius: 8px;
+                    border-color: #31363b;
+                    border-width: 1px;
+                    height: 200px;
+                    
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 12px;
+                        
+                        VerticalLayout {
+                            spacing: 4px;
+                            Text { text: "Local File Path:"; color: #a1a2a3; font-size: 12px; }
+                            LineEdit {
+                                text: local-file-path;
+                                edited(val) => { local-file-path = val; }
+                                placeholder-text: "/home/user/Pictures/photo.jpg";
+                            }
+                        }
+                        
+                        VerticalLayout {
+                            spacing: 4px;
+                            Text { text: "Phone Target Directory:"; color: #a1a2a3; font-size: 12px; }
+                            LineEdit {
+                                text: remote-dest-dir;
+                                edited(val) => { remote-dest-dir = val; }
+                            }
+                        }
+                        
+                        HorizontalLayout {
+                            spacing: 12px;
+                            alignment: start;
+                            
+                            BreezeButton {
+                                text: "📤 Push File via ADB";
+                                enabled: local-file-path != "";
+                                clicked => { push-file("", local-file-path, remote-dest-dir); }
+                                width: 180px;
+                            }
+                            
+                            BreezeButton {
+                                text: "📂 Download Folder Presets";
+                                clicked => { remote-dest-dir = "/sdcard/Download/"; }
+                                width: 190px;
+                            }
+                            
+                            BreezeButton {
+                                text: "📂 Picture Folder Presets";
+                                clicked => { remote-dest-dir = "/sdcard/Pictures/"; }
+                                width: 180px;
+                            }
+                        }
+                    }
+                }
+                
+                // Remote ADB Buttons Matrix
+                Rectangle {
+                    background: #232629;
+                    border-radius: 8px;
+                    border-color: #31363b;
+                    border-width: 1px;
+                    height: 190px;
+                    
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 14px;
+                        
+                        Text {
+                            text: "Remote Navigation Keys (ADB)";
+                            font-size: 15px;
+                            font-weight: 600;
+                            color: #eff0f1;
+                        }
+                        
+                        HorizontalLayout {
+                            spacing: 10px;
+                            alignment: start;
+                            BreezeButton { text: "🔌 Toggle Power"; clicked => { send-adb-command("", "KEYEVENT_POWER"); } width: 140px; }
+                            BreezeButton { text: "🏠 Home Button"; clicked => { send-adb-command("", "KEYEVENT_HOME"); } width: 140px; }
+                            BreezeButton { text: "↩️ Back Navigation"; clicked => { send-adb-command("", "KEYEVENT_BACK"); } width: 150px; }
+                            BreezeButton { text: "📱 App Switcher"; clicked => { send-adb-command("", "KEYEVENT_APP_SWITCH"); } width: 140px; }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 10px;
+                            alignment: start;
+                            BreezeButton { text: "🔊 Volume Up"; clicked => { send-adb-command("", "KEYEVENT_VOLUME_UP"); } width: 140px; }
+                            BreezeButton { text: "🔉 Volume Down"; clicked => { send-adb-command("", "KEYEVENT_VOLUME_DOWN"); } width: 140px; }
+                            BreezeButton { text: "🎵 Mute Audio"; clicked => { send-adb-command("", "KEYEVENT_VOLUME_MUTE"); } width: 140px; }
+                            BreezeButton { text: "💤 Sleep Device"; clicked => { send-adb-command("", "KEYEVENT_SLEEP"); } width: 140px; }
+                        }
+                    }
+                }
+                
+                // Layout spacer to align elements neatly to the top
+                Rectangle {}
+            }
+        }
+    }
+}
